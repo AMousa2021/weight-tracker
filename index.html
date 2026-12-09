@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weekly Weight Tracker</title>
+<meta name="claude:search" content="A weight tracker for five morning weigh-ins per week (Sunday to Thursday). Enter each day's weight, and it shows the weekly average, the change from the previous week, and a trend chart with history. Includes a copyable plain-text report of averages and changes for sharing, and an Excel-ready copy of every daily weigh-in. Also called a weight log or weekly weight average calculator.">
+<style>
+:root{--bg:#f7f7f5;--card:#ffffff;--text:#1d1d1b;--muted:#6b6b66;--line:#e2e2dd;--accent:#2f6f5e;--down:#2f7d4f;--up:#b5473a;--warn:#9a6700}
+@media (prefers-color-scheme: dark){:root{--bg:#161615;--card:#1f1f1d;--text:#ecebe6;--muted:#9c9b94;--line:#33332f;--accent:#6fb9a3;--down:#6fc38f;--up:#e07a6c;--warn:#e0b35a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px}
+main{max-width:760px;margin:0 auto;display:grid;gap:14px}
+h1{font-size:20px;margin:4px 0 0}
+.sub{color:var(--muted);margin:0;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{font-size:14px;margin:0 0 12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+select,button,input{font:inherit}
+select,input[type=number]{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+.days{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.day label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.day input{width:100%}
+.hint{font-size:12px;color:var(--muted);margin-top:10px}
+.warn{color:var(--warn);font-size:13px;margin-top:8px;min-height:1em}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.stat{background:var(--bg);border-radius:10px;padding:12px}
+.stat .k{font-size:12px;color:var(--muted)}
+.stat .v{font-size:24px;font-weight:650;margin-top:2px;font-variant-numeric:tabular-nums}
+.stat .s{font-size:12px;color:var(--muted);margin-top:2px}
+.down{color:var(--down)}.up{color:var(--up)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+th{font-size:12px;color:var(--muted);font-weight:600}
+td.r,th.r{text-align:right}
+svg{width:100%;height:auto;display:block}
+.empty{color:var(--muted);font-size:13px}
+@media (max-width:520px){.days{grid-template-columns:repeat(3,1fr)}.stats{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Weekly Weight Tracker</h1>
+    <p class="sub">Enter your Sunday to Thursday morning weights. Saved automatically in this browser.</p>
+  </header>
+
+  <section class="card">
+    <h2>Week</h2>
+    <div class="row">
+      <select id="weekSelect" aria-label="Select week"></select>
+      <button id="addCurrent" class="ghost" type="button">Add this week</button>
+      <button id="addNext" class="ghost" type="button">Add next week</button>
+    </div>
+    <div class="days" id="days" style="margin-top:14px"></div>
+    <div class="warn" id="warn"></div>
+    <div class="hint">Leave a day blank if you did not weigh in. Averages use the days you entered.</div>
+  </section>
+
+  <section class="card">
+    <h2>Results</h2>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section class="card">
+    <h2>Trend</h2>
+    <div id="chart"></div>
+  </section>
+
+  <section class="card">
+    <h2>Report</h2>
+    <div class="row">
+      <select id="rptRange" aria-label="Report period"><option value="all">All weeks</option><option value="4">Last 4 weeks</option><option value="8">Last 8 weeks</option></select>
+      <button id="rptBtn" type="button">Preview report</button>
+      <button id="rptCopy" class="ghost" type="button">Copy report as text</button>
+      <button id="xlCopy" class="ghost" type="button">Copy all data for Excel</button>
+    </div>
+    <div class="warn" id="rptMsg" style="color:var(--muted)"></div>
+    <div id="rptOut"></div>
+    <textarea id="rptText" readonly style="display:none;width:100%;min-height:200px;margin-top:10px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace"></textarea>
+    <div class="hint">Copy the text and paste it into a message or email to share it. Downloads and printing are not available in this view.</div>
+  </section>
+
+  <section class="card">
+    <h2>History</h2>
+    <div id="history"></div>
+  </section>
+</main>
+
+<script>
+(function(){
+  var KEY = "weightTracker.v1";
+  var DAY_NAMES = ["Sun","Mon","Tue","Wed","Thu"];
+  var MIN_KG = 30, MAX_KG = 300;
+  var mem = null; // fallback if localStorage is unavailable
+  var data = load();
+  var sel = null;
+
+  function load(){
+    try {
+      var raw = localStorage.getItem(KEY);
+      if (raw) { var p = JSON.parse(raw); if (p && typeof p === "object") return p; }
+    } catch (e) {}
+    return mem || {};
+  }
+  function save(){
+    mem = data;
+    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {}
+  }
+  function pad(n){ return String(n).padStart(2,"0"); }
+  function keyOf(d){ return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); }
+  function parseKey(k){ var p = k.split("-").map(Number); return new Date(p[0], p[1]-1, p[2]); }
+  function sundayOf(d){ var x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - x.getDay()); return x; }
+  function addDays(d, n){ var x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; }
+  function fmtDate(d){ return d.toLocaleDateString("en-GB", {day:"numeric", month:"short"}); }
+  function fmtKg(v){ return v.toFixed(2); }
+  function signed(v){ return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2); }
+  function ensure(k){ if (!data[k]) data[k] = [null,null,null,null,null]; }
+  function avg(arr){
+    if (!arr) return null;
+    var vals = arr.filter(function(v){ return typeof v === "number" && !isNaN(v); });
+    if (!vals.length) return null;
+    return vals.reduce(function(a,b){ return a+b; }, 0) / vals.length;
+  }
+  function sortedKeys(){ return Object.keys(data).sort(); }
+  function weeksWithAvg(){ return sortedKeys().filter(function(k){ return avg(data[k]) !== null; }); }
+
+  // weeks run from the first recorded week (Sunday 22 Nov 2026) up to the current week
+  var START_WEEK = "2026-11-22";
+  (function init(){
+    var thisWeek = keyOf(sundayOf(new Date()));
+    var cursor = parseKey(START_WEEK), end = parseKey(thisWeek);
+    while (cursor <= end) { ensure(keyOf(cursor)); cursor = addDays(cursor, 7); }
+    save();
+    var withData = sortedKeys().filter(function(k){ return k >= START_WEEK && avg(data[k]) !== null; });
+    sel = withData.length ? withData[withData.length-1] : START_WEEK;
+    bind();
+    renderSelect();
+    renderDays();
+    renderAll();
+  })();
+
+  function bind(){
+    document.getElementById("weekSelect").addEventListener("change", function(e){
+      sel = e.target.value; renderDays(); renderAll();
+    });
+    document.getElementById("addCurrent").addEventListener("click", function(){
+      sel = keyOf(sundayOf(new Date())); ensure(sel); save(); renderSelect(); renderDays(); renderAll();
+    });
+    document.getElementById("addNext").addEventListener("click", function(){
+      var base = parseKey(sel);
+      sel = keyOf(addDays(base, 7)); ensure(sel); save(); renderSelect(); renderDays(); renderAll();
+    });
+    document.getElementById("rptBtn").addEventListener("click", buildReport);
+    document.getElementById("rptCopy").addEventListener("click", copyReport);
+    document.getElementById("xlCopy").addEventListener("click", copyExcel);
+    document.getElementById("days").addEventListener("change", function(e){
+      if (!e.target.matches("input[data-i]")) return;
+      var i = Number(e.target.getAttribute("data-i"));
+      var warn = document.getElementById("warn");
+      var raw = e.target.value.trim();
+      ensure(sel);
+      if (raw === "") { data[sel][i] = null; warn.textContent = ""; }
+      else {
+        var v = Number(raw.replace(",", "."));
+        if (isNaN(v) || v < MIN_KG || v > MAX_KG) {
+          warn.textContent = "Enter a weight between " + MIN_KG + " and " + MAX_KG + " kg for " + DAY_NAMES[i] + ".";
+          e.target.value = data[sel][i] == null ? "" : data[sel][i];
+          return;
+        }
+        data[sel][i] = Math.round(v * 10) / 10;
+        warn.textContent = "";
+      }
+      save();
+      renderAll();
+    });
+  }
+
+  function renderSelect(){
+    var keys = sortedKeys();
+    if (keys.indexOf(sel) === -1) keys.push(sel);
+    keys.sort();
+    var s = document.getElementById("weekSelect");
+    s.innerHTML = keys.slice().reverse().map(function(k){
+      var d = parseKey(k), end = addDays(d, 4);
+      var a = avg(data[k]);
+      return '<option value="'+k+'"'+(k===sel?' selected':'')+'>Week of '+fmtDate(d)+' – '+fmtDate(end)+(a!==null?' ('+fmtKg(a)+' kg)':'')+'</option>';
+    }).join("");
+  }
+
+  function renderDays(){
+    var wrap = document.getElementById("days");
+    var d0 = parseKey(sel), vals = data[sel] || [null,null,null,null,null];
+    wrap.innerHTML = DAY_NAMES.map(function(name, i){
+      var d = addDays(d0, i);
+      var v = vals[i] == null ? "" : vals[i];
+      return '<div class="day"><label for="d'+i+'">'+name+' '+fmtDate(d)+'</label>'+
+        '<input id="d'+i+'" data-i="'+i+'" type="number" inputmode="decimal" step="0.1" min="'+MIN_KG+'" max="'+MAX_KG+'" placeholder="kg" value="'+v+'"></div>';
+    }).join("");
+  }
+
+  function renderAll(){ renderStats(); renderChart(); renderHistory(); }
+
+  function copyExcel(){
+    var msg = document.getElementById("rptMsg");
+    var lines = ["Date\tDay\tWeight (kg)\tWeek starting (Sunday)\tWeek average (kg)"];
+    sortedKeys().forEach(function(k){
+      var vals = data[k] || [];
+      var a = avg(vals);
+      for (var i = 0; i < 5; i++) {
+        if (typeof vals[i] !== "number") continue;
+        lines.push(keyOf(addDays(parseKey(k), i)) + "\t" + DAY_NAMES[i] + "\t" + vals[i].toFixed(1) + "\t" + k + "\t" + (a == null ? "" : a.toFixed(2)));
+      }
+    });
+    if (lines.length === 1) { msg.textContent = "No weigh-ins entered yet."; return; }
+    var text = lines.join("\n");
+    var ta = document.getElementById("rptText");
+    function fallback(){
+      ta.value = text; ta.style.display = "block"; ta.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) {}
+      if (ok) { ta.style.display = "none"; msg.textContent = "Copied. Paste into Excel in cell A1."; }
+      else { msg.textContent = "Copy is blocked here. Select the text below and copy it manually."; }
+    }
+    try {
+      navigator.clipboard.writeText(text).then(function(){ msg.textContent = "Copied. Paste into Excel in cell A1."; }, fallback);
+    } catch (e) { fallback(); }
+  }
+
+  var reportText = "";
+  function buildReport(){
+    var msg = document.getElementById("rptMsg");
+    var out = document.getElementById("rptOut");
+    var range = document.getElementById("rptRange").value;
+    var all = weeksWithAvg();
+    var keys = range === "all" ? all : all.slice(-Number(range));
+    if (!keys.length) { out.innerHTML = '<p class="empty">No weigh-ins to report yet.</p>'; reportText = ""; msg.textContent = ""; return; }
+    var avgs = keys.map(function(k){ return avg(data[k]); });
+    var n = keys.length, first = avgs[0], last = avgs[n-1];
+    var total = n > 1 ? last - first : null;
+    var perWeek = n > 1 ? total / (n-1) : null;
+    var lo = Math.min.apply(null, avgs), hi = Math.max.apply(null, avgs);
+    var rows = keys.map(function(k, i){
+      return { label: "Week of " + fmtDate(parseKey(k)), days: keysCount(k), avg: avgs[i], change: i > 0 ? avgs[i] - avgs[i-1] : null };
+    });
+    var today = new Date().toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric"});
+    var period = "Week of " + fmtDate(parseKey(keys[0])) + " to week of " + fmtDate(parseKey(keys[n-1])) + " (" + n + (n === 1 ? " week" : " weeks") + ")";
+    var t = ["Weight report", "Generated: " + today, "Period: " + period, "", "Summary",
+      "- Starting average (first week): " + fmtKg(first) + " kg",
+      "- Latest average: " + fmtKg(last) + " kg",
+      "- Total change: " + (total == null ? "not enough weeks" : signed(total) + " kg"),
+      "- Average change per week: " + (perWeek == null ? "not enough weeks" : signed(perWeek) + " kg"),
+      "- Lowest weekly average: " + fmtKg(lo) + " kg; highest: " + fmtKg(hi) + " kg", "", "Weekly results"];
+    rows.forEach(function(r){ t.push(r.label + " | " + r.days + "/5 days | " + fmtKg(r.avg) + " kg | " + (r.change == null ? "-" : signed(r.change) + " kg")); });
+    reportText = t.join("\n");
+    var tbl = rows.map(function(r){ return '<tr><td>' + r.label + '</td><td class="r">' + r.days + '/5</td><td class="r">' + fmtKg(r.avg) + ' kg</td><td class="r">' + (r.change == null ? "—" : signed(r.change) + ' kg') + '</td></tr>'; }).join("");
+    out.innerHTML = '<p class="sub" style="margin:10px 0">' + period + ' · generated ' + today + '</p>' +
+      '<ul style="margin:0 0 12px;padding-left:18px"><li>Starting average: ' + fmtKg(first) + ' kg</li><li>Latest average: ' + fmtKg(last) + ' kg</li><li>Total change: ' + (total == null ? '—' : signed(total) + ' kg') + '</li><li>Average change per week: ' + (perWeek == null ? '—' : signed(perWeek) + ' kg') + '</li></ul>' +
+      '<table><thead><tr><th>Week</th><th class="r">Days</th><th class="r">Average</th><th class="r">Change</th></tr></thead><tbody>' + tbl + '</tbody></table>';
+    msg.textContent = "";
+  }
+
+  function copyReport(){
+    buildReport();
+    var msg = document.getElementById("rptMsg");
+    if (!reportText) return;
+    var ta = document.getElementById("rptText");
+    function fallback(){
+      ta.value = reportText; ta.style.display = "block"; ta.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) {}
+      if (ok) { ta.style.display = "none"; msg.textContent = "Report copied."; }
+      else { msg.textContent = "Copy is blocked here. Select the text below and copy it manually."; }
+    }
+    try {
+      navigator.clipboard.writeText(reportText).then(function(){ msg.textContent = "Report copied to clipboard."; }, fallback);
+    } catch (e) { fallback(); }
+  }
+
+  function renderStats(){
+    var thisAvg = avg(data[sel]);
+    var keys = weeksWithAvg();
+    var prevKey = keys.filter(function(k){ return k < sel; }).pop();
+    var prevAvg = prevKey ? avg(data[prevKey]) : null;
+    var change = (thisAvg !== null && prevAvg !== null) ? thisAvg - prevAvg : null;
+    var first = keys.length ? avg(data[keys[0]]) : null;
+    var latestKey = keys.length ? keys[keys.length-1] : null;
+    var latest = latestKey ? avg(data[latestKey]) : null;
+    var total = (keys.length > 1) ? latest - first : null;
+
+    function cls(v){ return v == null || v === 0 ? "" : (v < 0 ? "down" : "up"); }
+    var changeTxt = change == null ? "—" : signed(change) + " kg";
+    var changeSub = change == null ? "Needs a previous week" : (change < 0 ? "Down this week" : change > 0 ? "Up this week" : "No change");
+    var totalTxt = total == null ? "—" : signed(total) + " kg";
+    var totalSub = total == null ? "Needs two weeks" : "From " + fmtKg(first) + " kg in first week";
+
+    document.getElementById("stats").innerHTML =
+      '<div class="stat"><div class="k">Average this week</div><div class="v">'+(thisAvg==null?"—":fmtKg(thisAvg)+" kg")+'</div><div class="s">'+(thisAvg==null?"Enter at least one day":"From "+keysCount(sel)+" weigh-in"+(keysCount(sel)===1?"":"s"))+'</div></div>'+
+      '<div class="stat"><div class="k">Change vs previous week</div><div class="v '+cls(change)+'">'+changeTxt+'</div><div class="s">'+changeSub+'</div></div>'+
+      '<div class="stat"><div class="k">Total change since first week</div><div class="v '+cls(total)+'">'+totalTxt+'</div><div class="s">'+totalSub+'</div></div>';
+  }
+
+  function keysCount(k){ return (data[k] || []).filter(function(v){ return typeof v === "number"; }).length; }
+
+  function renderChart(){
+    var keys = weeksWithAvg();
+    var el = document.getElementById("chart");
+    if (keys.length < 2) { el.innerHTML = '<p class="empty">Add at least two weeks with weigh-ins to see the trend.</p>'; return; }
+    var W = 700, H = 200, padL = 44, padR = 16, padT = 14, padB = 30;
+    var vals = keys.map(function(k){ return avg(data[k]); });
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    if (hi - lo < 0.5) { var mid = (hi+lo)/2; lo = mid - 0.25; hi = mid + 0.25; }
+    lo = Math.floor(lo*10)/10 - 0.1; hi = Math.ceil(hi*10)/10 + 0.1;
+    function x(i){ return padL + (W-padL-padR) * (i/(keys.length-1)); }
+    function y(v){ return padT + (H-padT-padB) * (1 - (v-lo)/(hi-lo)); }
+    var pts = vals.map(function(v,i){ return x(i).toFixed(1)+","+y(v).toFixed(1); }).join(" ");
+    var grid = "", ticks = 4;
+    for (var t = 0; t <= ticks; t++) {
+      var gv = lo + (hi-lo) * t / ticks;
+      grid += '<line x1="'+padL+'" x2="'+(W-padR)+'" y1="'+y(gv).toFixed(1)+'" y2="'+y(gv).toFixed(1)+'" stroke="var(--line)"/>'+
+              '<text x="'+(padL-6)+'" y="'+(y(gv)+4).toFixed(1)+'" text-anchor="end" font-size="11" fill="var(--muted)">'+gv.toFixed(1)+'</text>';
+    }
+    var labels = keys.map(function(k,i){
+      if (keys.length > 8 && i % 2 === 1 && i !== keys.length-1) return "";
+      return '<text x="'+x(i).toFixed(1)+'" y="'+(H-8)+'" text-anchor="middle" font-size="11" fill="var(--muted)">'+fmtDate(parseKey(k))+'</text>';
+    }).join("");
+    var dots = vals.map(function(v,i){
+      var isSel = keys[i] === sel;
+      return '<circle cx="'+x(i).toFixed(1)+'" cy="'+y(v).toFixed(1)+'" r="'+(isSel?5:3.5)+'" fill="'+(isSel?"var(--accent)":"var(--card)")+'" stroke="var(--accent)" stroke-width="2"><title>Week of '+fmtDate(parseKey(keys[i]))+': '+fmtKg(v)+' kg</title></circle>';
+    }).join("");
+    el.innerHTML = '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Weekly average weight trend">'+grid+
+      '<polyline points="'+pts+'" fill="none" stroke="var(--accent)" stroke-width="2.25" stroke-linejoin="round"/>'+dots+labels+'</svg>';
+  }
+
+  function renderHistory(){
+    var keys = sortedKeys().filter(function(k){ return avg(data[k]) !== null; });
+    var el = document.getElementById("history");
+    if (!keys.length) { el.innerHTML = '<p class="empty">No weigh-ins yet.</p>'; return; }
+    var rows = keys.map(function(k, i){
+      var a = avg(data[k]);
+      var prev = i > 0 ? avg(data[keys[i-1]]) : null;
+      var c = prev == null ? null : a - prev;
+      var cc = c == null ? "" : (c < 0 ? "down" : c > 0 ? "up" : "");
+      var d = parseKey(k);
+      return '<tr><td>Week of '+fmtDate(d)+'</td><td class="r">'+keysCount(k)+'/5</td><td class="r">'+fmtKg(a)+' kg</td><td class="r '+cc+'">'+(c==null?"—":signed(c)+" kg")+'</td></tr>';
+    }).reverse().join("");
+    el.innerHTML = '<table><thead><tr><th>Week</th><th class="r">Days</th><th class="r">Average</th><th class="r">Change</th></tr></thead><tbody>'+rows+'</tbody></table>';
+  }
+})();
+</script>
+</body>
+</html>
